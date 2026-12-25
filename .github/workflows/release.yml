@@ -18,7 +18,7 @@ jobs:
       - run: Scripts/quality
       - uses: actions/checkout@v5
         with:
-          repository: P4suta/njutest
+          repository: 34dipity/njutest
           path: .build/dogfood/njutest
       - run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
       - run: test "${GITHUB_REF_NAME}" != "v1.0.0"
