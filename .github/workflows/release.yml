@@ -40,5 +40,12 @@ jobs:
           repository: 34dipity/njutest
           path: .build/dogfood/njutest
           persist-credentials: false
-      - run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
+      - name: Verify Swiftest and the optional external package
+        id: external-package
+        run: |
+          target="${GITHUB_WORKSPACE}/.build/dogfood/njutest/fast-anser"
+          if ! test -d "${target}"; then
+            echo "::warning::The njutest checkout has no fast-anser directory for the external check."
+          fi
+          Scripts/dogfood "${target}"
       - run: test "${GITHUB_REF_NAME}" != "v1.0.0"

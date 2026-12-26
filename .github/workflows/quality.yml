@@ -105,12 +105,18 @@ jobs:
           repository: 34dipity/njutest
           path: .build/dogfood/njutest
           persist-credentials: false
-      - name: Verify external test target
+      - name: Verify Swiftest and the optional external package
+        id: external-package
         if: matrix.phase == 'dogfood'
         env:
           SWIFTEST_PROOF_PARENT: ${{ steps.checkout-volume.outputs.directory }}
           TMPDIR: ${{ runner.temp }}
-        run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
+        run: |
+          target="${GITHUB_WORKSPACE}/.build/dogfood/njutest/fast-anser"
+          if ! test -d "${target}"; then
+            echo "::warning::The njutest checkout has no fast-anser directory for the external check."
+          fi
+          Scripts/dogfood "${target}"
       - name: Detach checkout volume
         id: checkout-cleanup
         if: always() && steps.checkout-volume.outputs.directory != ''
