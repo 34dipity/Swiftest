@@ -113,10 +113,10 @@ func qualityPreservesPhaseFailureAndChecksSourceIntegrity() throws {
     #expect(changed != 0)
 }
 
-private func checkoutScript(step: String) throws -> String {
+private func checkoutScript(step: String, file: String = "quality") throws -> String {
     let project = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
-    let data = try FileSystemBoundary.read(path: project + "/.github/workflows/quality.yml")
+    let data = try FileSystemBoundary.read(path: project + "/.github/workflows/" + file + ".yml")
     let workflow = String(decoding: data, as: UTF8.self)
     let sections = workflow.components(separatedBy: "        id: " + step + "\n")
     let section = try #require(sections.count == 2 ? sections.last : nil)
@@ -127,6 +127,23 @@ private func checkoutScript(step: String) throws -> String {
         .prefix { $0.isEmpty || $0.hasPrefix("          ") }
         .map { String($0.dropFirst(10)) }
         .joined(separator: "\n")
+}
+
+@Test
+func workflowsRestrictPinnedXcodeSelectionToHostedRunners() throws {
+    let quality = try checkoutScript(step: "select-xcode")
+    let release = try checkoutScript(step: "select-xcode", file: "release")
+    #expect(quality == release)
+    let parts = quality.components(separatedBy: "test -L /Applications/Xcode.app")
+    let preflight = try #require(parts.count == 2 ? parts.first : nil)
+    try #require(!preflight.contains("sudo"))
+    let fixture = try qualityFixture()
+    for kind in ["self-hosted", "", "github-hosted"] {
+        let status = try checkoutStatus(preflight, root: fixture.path, environment: ["RUNNER_ENVIRONMENT=" + kind])
+        #expect((status == 0) == (kind == "github-hosted"))
+    }
+    #expect(quality.contains("ln -sfn /Applications/Xcode_27.app /Applications/Xcode.app"))
+    #expect(quality.contains("xcode-select --switch /Applications/Xcode_27.app"))
 }
 
 @Test
