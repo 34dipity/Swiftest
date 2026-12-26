@@ -195,6 +195,52 @@ func checkoutCleanupHandlesFailedSetupAndProtectsUnrelatedMounts() throws {
 }
 
 @Test
+func checkoutCleanupRecoversOnlyTheCampaignProofVolumes() throws {
+    let cleanup = try checkoutScript(step: "checkout-cleanup")
+    let mocks = """
+    proof="$IMAGE_DIRECTORY/swiftest-proof-volume-42"
+    mkdir -p "$proof/proofs.sparsebundle" "$proof/volume"
+    mount() {
+        if test "$SCENARIO" != empty && ! test -f ejected; then
+            printf '/dev/disk42s1 on %s (apfs, local, noatime)\\n' "$proof/volume"
+        fi
+    }
+    diskutil() {
+        case "$1" in
+            info) test "$3" = "$proof/volume" && printf properties ;;
+            eject) test "$2" = "$proof/volume" && touch ejected ;;
+            *) return 100 ;;
+        esac
+    }
+    plutil() {
+        case "$2" in
+            MountPoint) printf '%s/volume' "$proof" ;;
+            DeviceIdentifier) printf disk42s1 ;;
+            VolumeName)
+                if test "$SCENARIO" = own; then basename "$proof"; else printf foreign; fi ;;
+            *) return 100 ;;
+        esac
+    }
+    """
+    for scenario in ["own", "empty", "foreign"] {
+        let fixture = try qualityFixture()
+        let directory = fixture.path + "/swiftest-source.ABCD1234"
+        let status = try checkoutStatus(
+            mocks + "\n" + cleanup, root: fixture.path,
+            environment: ["IMAGE_DIRECTORY=" + directory, "SCENARIO=" + scenario]
+        )
+        #expect((status != 0) == (scenario == "foreign"))
+        let preserved = try checkoutStatus(
+            "test -d swiftest-source.ABCD1234/swiftest-proof-volume-42/proofs.sparsebundle",
+            root: fixture.path
+        ) == 0
+        #expect(preserved == (scenario == "foreign"))
+        let ejected = try checkoutStatus("test -f ejected", root: fixture.path) == 0
+        #expect(ejected == (scenario == "own"))
+    }
+}
+
+@Test
 func checkoutRejectsAReportedAttachmentWithoutAMount() throws {
     let fixture = try qualityFixture()
     let setup = try checkoutScript(step: "checkout-volume")
