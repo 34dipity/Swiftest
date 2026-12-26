@@ -151,6 +151,50 @@ func checkoutRecordsImageOwnershipBeforeCreation() throws {
 }
 
 @Test
+func checkoutCleanupHandlesFailedSetupAndProtectsUnrelatedMounts() throws {
+    let fixture = try qualityFixture()
+    let cleanup = try checkoutScript(step: "checkout-cleanup")
+    let directory = fixture.path + "/swiftest-source.ABCD1234"
+    let mocks = """
+    mkdir -p "$IMAGE_DIRECTORY/checkout.sparsebundle"
+    mount() {
+        if test "$SCENARIO" != empty && ! test -f ejected; then
+            printf '/dev/disk42s1 on %s (apfs, local, noatime)\\n' "$GITHUB_WORKSPACE"
+        fi
+    }
+    diskutil() {
+        case "$1" in
+            info) printf 'properties' ;;
+            eject) test "$SCENARIO" = own && test "$2" = "$GITHUB_WORKSPACE" && touch ejected ;;
+            *) return 100 ;;
+        esac
+    }
+    plutil() {
+        case "$2" in
+            MountPoint) printf '%s' "$GITHUB_WORKSPACE" ;;
+            DeviceIdentifier) printf 'disk42s1' ;;
+            VolumeName)
+                if test "$SCENARIO" = own; then basename "$IMAGE_DIRECTORY"; else printf foreign; fi ;;
+            *) return 100 ;;
+        esac
+    }
+    """
+    for scenario in ["foreign", "empty", "own"] {
+        let status = try checkoutStatus(
+            mocks + "\n" + cleanup, root: fixture.path,
+            environment: ["IMAGE_DIRECTORY=" + directory, "SCENARIO=" + scenario]
+        )
+        let preserved = try checkoutStatus(
+            "test -d swiftest-source.ABCD1234/checkout.sparsebundle", root: fixture.path
+        ) == 0
+        #expect((status != 0) == (scenario == "foreign"))
+        #expect(preserved == (scenario == "foreign"))
+        let ejected = try checkoutStatus("test -f ejected", root: fixture.path) == 0
+        #expect(ejected == (scenario == "own"))
+    }
+}
+
+@Test
 func checkoutRejectsAReportedAttachmentWithoutAMount() throws {
     let fixture = try qualityFixture()
     let setup = try checkoutScript(step: "checkout-volume")
