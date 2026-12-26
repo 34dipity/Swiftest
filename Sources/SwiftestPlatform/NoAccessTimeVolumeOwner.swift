@@ -31,17 +31,21 @@ public struct NoAccessTimeVolumeOwner: ~Copyable {
         guard probe.exitCode == 0 else {
             throw .unsupportedPlatform("proof-volume")
         }
-        let scratch = try ScratchDirectoryOwner(
-            parent: "/private/tmp",
-            name: "swiftest-proof-volume-" + String(PlatformClock.monotonicNanoseconds().rawValue)
-        )
+        let parent: String
+        if let directory = EnvironmentBoundary.value(for: "SWIFTEST_PROOF_PARENT") {
+            parent = directory
+        } else {
+            parent = "/private/tmp"
+        }
+        let name = "swiftest-proof-volume-" + String(PlatformClock.monotonicNanoseconds().rawValue)
+        let scratch = try ScratchDirectoryOwner(parent: parent, name: name)
         let image = scratch.path + "/proofs.sparsebundle"
         let root = scratch.path + "/volume"
         let identity: CanonicalDirectoryIdentity
         do throws(PlatformError) {
             try Self.requireTool("/usr/sbin/diskutil", [
                 "image", "create", "blank", "--size", "1073741824", "--format", "UDSB",
-                "--fs", "APFS", "--volumeName", "SwiftestProofs", image,
+                "--fs", "APFS", "--volumeName", name, image,
             ])
             try Self.requireTool("/usr/sbin/diskutil", [
                 "image", "attach", "--nobrowse", "--mountOptions", "noatime",

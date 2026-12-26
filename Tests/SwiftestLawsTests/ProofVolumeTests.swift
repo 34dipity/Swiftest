@@ -62,6 +62,23 @@ private func throwFromProofVolume() throws -> String {
 }
 
 @Test
+func proofVolumeIdentifiesItsRecoveryDirectory() throws {
+    let volume = try NoAccessTimeVolumeOwner()
+    try volume.withRoot { (root: String) throws -> Void in
+        let directory = URL(fileURLWithPath: root).deletingLastPathComponent()
+        if let parent = EnvironmentBoundary.value(for: "SWIFTEST_PROOF_PARENT") {
+            #expect(directory.deletingLastPathComponent().path == parent)
+        } else {
+            #expect(directory.deletingLastPathComponent().path == "/private/tmp")
+        }
+        let info = try ProcessBoundary.run(
+            executable: "/usr/sbin/diskutil", arguments: ["info", "-plist", root], workingDirectory: nil
+        )
+        #expect(info.standardOutput.contains("<string>" + directory.lastPathComponent + "</string>"))
+    }
+}
+
+@Test
 func proofVolumeDetachesAndRemovesItsScratchAfterFailure() throws {
     let root = try throwFromProofVolume()
     #expect(try FileSystemBoundary.listIfPresent(path: root) == .absent)
