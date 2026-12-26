@@ -30,6 +30,24 @@ jobs:
             --fs APFS --volumeName SwiftestSource "${image}"
           diskutil image attach --nobrowse --mountOptions noatime \
             --mountPoint "${GITHUB_WORKSPACE}" --mp forceMount "${image}"
+          info=$(diskutil info -plist "$GITHUB_WORKSPACE") || exit 1
+          property() {
+            plutil -extract "$1" raw -o - - <<< "$info"
+          }
+          test "$(property MountPoint)" = "$GITHUB_WORKSPACE"
+          test "$(property VolumeName)" = SwiftestSource
+          device=$(property DeviceIdentifier)
+          while IFS= read -r entry; do
+            case "$entry" in
+              "/dev/$device on $GITHUB_WORKSPACE (apfs, "*)
+                case "$entry" in
+                  *", noatime,"* | *", noatime)") exit 0 ;;
+                esac
+                ;;
+            esac
+          done < <(mount -t apfs)
+          echo "Expected an APFS checkout volume with noatime" >&2
+          exit 1
       - name: Check out source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
