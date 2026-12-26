@@ -1,20 +1,171 @@
 name: quality
-
 on:
   push:
+    branches: [main]
   pull_request:
-
+permissions:
+  contents: read
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  assurance:
+  campaign:
+    name: Verify ${{ matrix.phase }}
     runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        phase: [source, mutations, proof-toolchain, formal, dogfood]
+    env:
+      QUALITY_PHASE: ${{ matrix.phase }}
     steps:
-      - uses: actions/checkout@v5
-      - run: sudo xcode-select --switch /Applications/Xcode_27.0.app
-      - run: curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - run: Scripts/quality
-      - uses: actions/checkout@v5
+      - name: Create checkout volume without access-time updates
+        id: checkout-volume
+        run: |
+          set -euo pipefail
+          directory=$(mktemp -d "$RUNNER_TEMP/swiftest-source.XXXXXXXX")
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+          image="$directory/checkout.sparsebundle"
+          volume=$(basename "$directory")
+          diskutil image create blank --size 8589934592 --format UDSB \
+            --fs APFS --volumeName "$volume" "${image}"
+          diskutil image attach --nobrowse --mountOptions noatime \
+            --mountPoint "${GITHUB_WORKSPACE}" --mp forceMount "${image}"
+          info=$(diskutil info -plist "$GITHUB_WORKSPACE") || exit 1
+          property() {
+            plutil -extract "$1" raw -o - - <<< "$info"
+          }
+          test "$(property MountPoint)" = "$GITHUB_WORKSPACE"
+          test "$(property VolumeName)" = "$volume"
+          device=$(property DeviceIdentifier)
+          while IFS= read -r entry; do
+            case "$entry" in
+              "/dev/$device on $GITHUB_WORKSPACE (apfs, "*)
+                case "$entry" in
+                  *", noatime,"* | *", noatime)") exit 0 ;;
+                esac
+                ;;
+            esac
+          done < <(mount -t apfs)
+          echo "Expected an APFS checkout volume with noatime" >&2
+          exit 1
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Select pinned Xcode
+        run: |
+          set -euo pipefail
+          test -L /Applications/Xcode.app
+          sudo ln -sfn /Applications/Xcode_27.app /Applications/Xcode.app
+          sudo xcode-select --switch /Applications/Xcode_27.app
+          xcodebuild -version
+          xcrun swift --version
+      - name: Install pinned proof toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64)
+              architecture=aarch64
+              checksum=7ad829861392c718dfebde3a83b5c8508df47be02af68894b094b0b3952616e5
+              ;;
+            x86_64)
+              architecture=x86_64
+              checksum=8a340b309d8ed2e96f930761fa223b3af57a38f5d253b53ac90293c9516f8cd4
+              ;;
+            *) exit 1 ;;
+          esac
+          archive="${RUNNER_TEMP}/elan-${architecture}-apple-darwin.tar.gz"
+          gh release download v4.2.4 --repo leanprover/elan \
+            --pattern "elan-${architecture}-apple-darwin.tar.gz" --output "${archive}"
+          printf '%s  %s\n' "${checksum}" "${archive}" | shasum -a 256 --check
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}"
+          "${RUNNER_TEMP}/elan-init" -y --no-modify-path \
+            --default-toolchain leanprover/lean4:v4.34.1
+          "${HOME}/.elan/bin/elan" toolchain install leanprover/lean4:v4.34.1
+          printf '%s\n' "${HOME}/.elan/bin" >> "${GITHUB_PATH}"
+      - name: Verify source and proofs
+        env:
+          SWIFTEST_PROOF_PARENT: ${{ steps.checkout-volume.outputs.directory }}
+          TMPDIR: ${{ matrix.phase == 'dogfood' && runner.temp || format('{0}/.build/temporary', github.workspace) }}
+        run: |
+          mkdir -p "${TMPDIR}"
+          Scripts/quality --phase "${QUALITY_PHASE}"
+      - name: Check out external test target
+        if: matrix.phase == 'dogfood'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: P4suta/njutest
           path: .build/dogfood/njutest
-      - run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
+          persist-credentials: false
+      - name: Verify external test target
+        if: matrix.phase == 'dogfood'
+        env:
+          SWIFTEST_PROOF_PARENT: ${{ steps.checkout-volume.outputs.directory }}
+          TMPDIR: ${{ runner.temp }}
+        run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
+      - name: Detach checkout volume
+        id: checkout-cleanup
+        if: always() && steps.checkout-volume.outputs.directory != ''
+        working-directory: ${{ runner.temp }}
+        env:
+          IMAGE_DIRECTORY: ${{ steps.checkout-volume.outputs.directory }}
+        run: |
+          set -euo pipefail
+          volume=$(basename "$IMAGE_DIRECTORY")
+          [[ "$volume" =~ ^swiftest-source\.[[:alnum:]]{8}$ ]]
+          test "$IMAGE_DIRECTORY" = "$RUNNER_TEMP/$volume"
+          test -d "$IMAGE_DIRECTORY"
+          test ! -L "$IMAGE_DIRECTORY"
+          detach() {
+            local root=$1 label=$2 mounts entry info device remaining
+            test ! -L "$root"
+            mounts=$(mount -t apfs)
+            while IFS= read -r entry; do
+              case "$entry" in
+                /dev/*" on $root (apfs, "*)
+                  info=$(diskutil info -plist "$root")
+                  property() {
+                    plutil -extract "$1" raw -o - - <<< "$info"
+                  }
+                  test "$(property MountPoint)" = "$root"
+                  test "$(property VolumeName)" = "$label"
+                  device=$(property DeviceIdentifier)
+                  [[ "$entry" = "/dev/$device on $root (apfs, "* ]]
+                  diskutil eject "$root"
+                  ;;
+              esac
+            done <<< "$mounts"
+            remaining=$(mount -t apfs)
+            [[ "$remaining" != *" on $root (apfs, "* ]]
+          }
+          detach "$GITHUB_WORKSPACE" "$volume"
+          rm -rf "$IMAGE_DIRECTORY/checkout.sparsebundle"
+          for proof in "$IMAGE_DIRECTORY"/swiftest-proof-volume-*; do
+            test -e "$proof" || continue
+            test -d "$proof"
+            test ! -L "$proof"
+            name=$(basename "$proof")
+            [[ "$name" =~ ^swiftest-proof-volume-[[:digit:]]+$ ]]
+            detach "$proof/volume" "$name"
+            rm -rf "$proof/proofs.sparsebundle"
+            if test -d "$proof/volume"; then rmdir "$proof/volume"; fi
+            rmdir "$proof"
+          done
+          rmdir "$IMAGE_DIRECTORY"
+  assurance:
+    name: Verify source and proofs
+    needs: campaign
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every campaign phase
+        env:
+          RESULT: ${{ needs.campaign.result }}
+        run: test "${RESULT}" = success
