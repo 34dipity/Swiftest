@@ -90,6 +90,7 @@ jobs:
           printf '%s\n' "${HOME}/.elan/bin" >> "${GITHUB_PATH}"
       - name: Verify source and proofs
         env:
+          SWIFTEST_PROOF_PARENT: ${{ steps.checkout-volume.outputs.directory }}
           TMPDIR: ${{ matrix.phase == 'dogfood' && runner.temp || format('{0}/.build/temporary', github.workspace) }}
         run: |
           mkdir -p "${TMPDIR}"
@@ -104,6 +105,7 @@ jobs:
       - name: Verify external test target
         if: matrix.phase == 'dogfood'
         env:
+          SWIFTEST_PROOF_PARENT: ${{ steps.checkout-volume.outputs.directory }}
           TMPDIR: ${{ runner.temp }}
         run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
       - name: Detach checkout volume
@@ -119,25 +121,41 @@ jobs:
           test "$IMAGE_DIRECTORY" = "$RUNNER_TEMP/$volume"
           test -d "$IMAGE_DIRECTORY"
           test ! -L "$IMAGE_DIRECTORY"
-          mounts=$(mount -t apfs)
-          while IFS= read -r entry; do
-            case "$entry" in
-              /dev/*" on $GITHUB_WORKSPACE (apfs, "*)
-                info=$(diskutil info -plist "$GITHUB_WORKSPACE")
-                property() {
-                  plutil -extract "$1" raw -o - - <<< "$info"
-                }
-                test "$(property MountPoint)" = "$GITHUB_WORKSPACE"
-                test "$(property VolumeName)" = "$volume"
-                device=$(property DeviceIdentifier)
-                [[ "$entry" = "/dev/$device on $GITHUB_WORKSPACE (apfs, "* ]]
-                diskutil eject "$GITHUB_WORKSPACE"
-                ;;
-            esac
-          done <<< "$mounts"
-          remaining=$(mount -t apfs)
-          [[ "$remaining" != *" on $GITHUB_WORKSPACE (apfs, "* ]]
+          detach() {
+            local root=$1 label=$2 mounts entry info device remaining
+            test ! -L "$root"
+            mounts=$(mount -t apfs)
+            while IFS= read -r entry; do
+              case "$entry" in
+                /dev/*" on $root (apfs, "*)
+                  info=$(diskutil info -plist "$root")
+                  property() {
+                    plutil -extract "$1" raw -o - - <<< "$info"
+                  }
+                  test "$(property MountPoint)" = "$root"
+                  test "$(property VolumeName)" = "$label"
+                  device=$(property DeviceIdentifier)
+                  [[ "$entry" = "/dev/$device on $root (apfs, "* ]]
+                  diskutil eject "$root"
+                  ;;
+              esac
+            done <<< "$mounts"
+            remaining=$(mount -t apfs)
+            [[ "$remaining" != *" on $root (apfs, "* ]]
+          }
+          detach "$GITHUB_WORKSPACE" "$volume"
           rm -rf "$IMAGE_DIRECTORY/checkout.sparsebundle"
+          for proof in "$IMAGE_DIRECTORY"/swiftest-proof-volume-*; do
+            test -e "$proof" || continue
+            test -d "$proof"
+            test ! -L "$proof"
+            name=$(basename "$proof")
+            [[ "$name" =~ ^swiftest-proof-volume-[[:digit:]]+$ ]]
+            detach "$proof/volume" "$name"
+            rm -rf "$proof/proofs.sparsebundle"
+            if test -d "$proof/volume"; then rmdir "$proof/volume"; fi
+            rmdir "$proof"
+          done
           rmdir "$IMAGE_DIRECTORY"
   assurance:
     name: Verify source and proofs
