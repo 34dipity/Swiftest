@@ -122,7 +122,32 @@ private func checkoutScript(step: String) throws -> String {
     let section = try #require(sections.count == 2 ? sections.last : nil)
     let block = try #require(section.components(separatedBy: "\n      - name:").first)
     let lines = block.components(separatedBy: "        run: |\n")
-    return try #require(lines.count == 2 ? lines.last : nil)
+    let run = try #require(lines.count == 2 ? lines.last : nil)
+    return run.components(separatedBy: "\n")
+        .prefix { $0.isEmpty || $0.hasPrefix("          ") }
+        .map { String($0.dropFirst(10)) }
+        .joined(separator: "\n")
+}
+
+@Test
+func checkoutRecordsImageOwnershipBeforeCreation() throws {
+    let fixture = try qualityFixture()
+    let setup = try checkoutScript(step: "checkout-volume")
+    let script = """
+    diskutil() {
+        test "$1 $2" = "image create" || return 99
+        test -s "$GITHUB_OUTPUT" || return 98
+        local directory
+        IFS= read -r directory < "$GITHUB_OUTPUT"
+        directory=${directory#directory=}
+        test -d "$directory" || return 97
+        test "${!#}" = "$directory/checkout.sparsebundle" || return 96
+        mkdir "$directory/checkout.sparsebundle"
+        return 42
+    }
+    """ + "\n" + setup
+    let status = try checkoutStatus(script, root: fixture.path)
+    #expect(status == 42)
 }
 
 @Test
