@@ -25,9 +25,12 @@ jobs:
         id: checkout-volume
         run: |
           set -euo pipefail
-          image="${RUNNER_TEMP}/swiftest-source.sparsebundle"
+          directory=$(mktemp -d "$RUNNER_TEMP/swiftest-source.XXXXXXXX")
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+          image="$directory/checkout.sparsebundle"
+          volume=$(basename "$directory")
           diskutil image create blank --size 8589934592 --format UDSB \
-            --fs APFS --volumeName SwiftestSource "${image}"
+            --fs APFS --volumeName "$volume" "${image}"
           diskutil image attach --nobrowse --mountOptions noatime \
             --mountPoint "${GITHUB_WORKSPACE}" --mp forceMount "${image}"
           info=$(diskutil info -plist "$GITHUB_WORKSPACE") || exit 1
@@ -35,7 +38,7 @@ jobs:
             plutil -extract "$1" raw -o - - <<< "$info"
           }
           test "$(property MountPoint)" = "$GITHUB_WORKSPACE"
-          test "$(property VolumeName)" = SwiftestSource
+          test "$(property VolumeName)" = "$volume"
           device=$(property DeviceIdentifier)
           while IFS= read -r entry; do
             case "$entry" in
