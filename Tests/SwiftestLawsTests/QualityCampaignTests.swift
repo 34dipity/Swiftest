@@ -112,3 +112,44 @@ func qualityPreservesPhaseFailureAndChecksSourceIntegrity() throws {
     )
     #expect(changed != 0)
 }
+
+private func checkoutScript(step: String) throws -> String {
+    let project = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+    let data = try FileSystemBoundary.read(path: project + "/.github/workflows/quality.yml")
+    let workflow = String(decoding: data, as: UTF8.self)
+    let sections = workflow.components(separatedBy: "        id: " + step + "\n")
+    let section = try #require(sections.count == 2 ? sections.last : nil)
+    let block = try #require(section.components(separatedBy: "\n      - name:").first)
+    let lines = block.components(separatedBy: "        run: |\n")
+    return try #require(lines.count == 2 ? lines.last : nil)
+}
+
+@Test
+func checkoutRejectsAReportedAttachmentWithoutAMount() throws {
+    let fixture = try qualityFixture()
+    let setup = try checkoutScript(step: "checkout-volume")
+    let script = """
+    diskutil() {
+        if test "$1" = image; then return 0; fi
+        /usr/sbin/diskutil "$@"
+    }
+    """ + "\n" + setup
+    let status = try checkoutStatus(script, root: fixture.path)
+    #expect(status == 1)
+}
+
+private func checkoutStatus(_ script: String, root: String, environment: [String] = []) throws -> Int32 {
+    do {
+        return try ProcessBoundary.run(
+            executable: "/usr/bin/env",
+            arguments: [
+                "RUNNER_TEMP=" + root, "GITHUB_WORKSPACE=" + root + "/Sources",
+                "GITHUB_OUTPUT=" + root + "/outputs",
+            ] + environment + ["/bin/bash", "-c", script],
+            workingDirectory: root
+        ).exitCode
+    } catch PlatformError.processExit(_, let code, _) {
+        return code
+    }
+}
