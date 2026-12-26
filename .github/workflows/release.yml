@@ -5,20 +5,40 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   assurance:
+    name: assurance
     runs-on: xcode-27
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
-      - run: sudo xcode-select --switch /Applications/Xcode_27.0.app
+          persist-credentials: false
+      - name: Select pinned Xcode
+        id: select-xcode
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test -L /Applications/Xcode.app
+          test -d /Applications/Xcode_27.app/Contents/Developer
+          sudo ln -sfn /Applications/Xcode_27.app /Applications/Xcode.app
+          sudo xcode-select --switch /Applications/Xcode_27.app
+          xcodebuild -version
+          xcrun swift --version
       - run: curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: Scripts/quality
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: 34dipity/njutest
           path: .build/dogfood/njutest
+          persist-credentials: false
       - run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
       - run: test "${GITHUB_REF_NAME}" != "v1.0.0"
