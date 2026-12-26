@@ -117,7 +117,7 @@ private func checkoutScript(step: String, file: String = "quality") throws -> St
     let project = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
     let data = try FileSystemBoundary.read(path: project + "/.github/workflows/" + file + ".yml")
-    let workflow = String(decoding: data, as: UTF8.self)
+    let workflow = try #require(String(bytes: data, encoding: .utf8))
     let sections = workflow.components(separatedBy: "        id: " + step + "\n")
     let section = try #require(sections.count == 2 ? sections.last : nil)
     let block = try #require(section.components(separatedBy: "\n      - name:").first)
@@ -166,10 +166,10 @@ func workflowsReportMissingExternalChecksAndPreserveFailure() throws {
             )
             #expect(status == 19)
             let calls = try FileSystemBoundary.read(path: trace)
-            #expect(String(decoding: calls, as: UTF8.self) == "dogfood " + fixture.path + "/" + target + "\n")
+            #expect(calls == Data("dogfood \(fixture.path)/\(target)\n".utf8))
             let output = try FileSystemBoundary.read(path: fixture.path + "/output")
-            let warning = String(decoding: output, as: UTF8.self).contains("::warning::")
-            #expect(warning == !present)
+            let log = try #require(String(bytes: output, encoding: .utf8))
+            #expect(log.contains("::warning::") == !present)
         }
     }
 }
