@@ -143,19 +143,31 @@ jobs:
             remaining=$(mount -t apfs)
             [[ "$remaining" != *" on $root (apfs, "* ]]
           }
-          detach "$GITHUB_WORKSPACE" "$volume"
-          rm -rf "$IMAGE_DIRECTORY/checkout.sparsebundle"
+          set +e
+          (
+            set -e
+            detach "$GITHUB_WORKSPACE" "$volume"
+            rm -rf "$IMAGE_DIRECTORY/checkout.sparsebundle"
+          )
+          status=$?
           for proof in "$IMAGE_DIRECTORY"/swiftest-proof-volume-*; do
             test -e "$proof" || continue
-            test -d "$proof"
-            test ! -L "$proof"
-            name=$(basename "$proof")
-            [[ "$name" =~ ^swiftest-proof-volume-[[:digit:]]+$ ]]
-            detach "$proof/volume" "$name"
-            rm -rf "$proof/proofs.sparsebundle"
-            if test -d "$proof/volume"; then rmdir "$proof/volume"; fi
-            rmdir "$proof"
+            (
+              set -e
+              test -d "$proof"
+              test ! -L "$proof"
+              name=$(basename "$proof")
+              [[ "$name" =~ ^swiftest-proof-volume-[[:digit:]]+$ ]]
+              detach "$proof/volume" "$name"
+              rm -rf "$proof/proofs.sparsebundle"
+              if test -d "$proof/volume"; then rmdir "$proof/volume"; fi
+              rmdir "$proof"
+            )
+            result=$?
+            if test "$result" -ne 0; then status=$result; fi
           done
+          set -e
+          if test "$status" -ne 0; then exit "$status"; fi
           rmdir "$IMAGE_DIRECTORY"
   assurance:
     name: Verify source and proofs
