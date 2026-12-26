@@ -147,6 +147,34 @@ func workflowsRestrictPinnedXcodeSelectionToHostedRunners() throws {
 }
 
 @Test
+func workflowsReportMissingExternalChecksAndPreserveFailure() throws {
+    for file in ["quality", "release"] {
+        let script = try checkoutScript(step: "external-package", file: file)
+        for present in [false, true] {
+            let fixture = try qualityFixture()
+            let target = "Sources/.build/dogfood/njutest/fast-anser"
+            if present {
+                try FileSystemBoundary.write(
+                    Data(), relativePath: ArtifactPath.parse(target + "/Package.swift"),
+                    capability: fixture.issueWriteCapability()
+                )
+            }
+            let trace = fixture.path + "/trace"
+            let status = try checkoutStatus(
+                "(\nset -e\n" + script + "\n) >\"$RUNNER_TEMP/output\"", root: fixture.path,
+                environment: ["QUALITY_TRACE=" + trace, "FAIL_PHASE=dogfood"]
+            )
+            #expect(status == 19)
+            let calls = try FileSystemBoundary.read(path: trace)
+            #expect(String(decoding: calls, as: UTF8.self) == "dogfood " + fixture.path + "/" + target + "\n")
+            let output = try FileSystemBoundary.read(path: fixture.path + "/output")
+            let warning = String(decoding: output, as: UTF8.self).contains("::warning::")
+            #expect(warning == !present)
+        }
+    }
+}
+
+@Test
 func checkoutRecordsImageOwnershipBeforeCreation() throws {
     let fixture = try qualityFixture()
     let setup = try checkoutScript(step: "checkout-volume")
