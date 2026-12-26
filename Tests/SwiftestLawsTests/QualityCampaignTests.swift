@@ -241,6 +241,51 @@ func checkoutCleanupRecoversOnlyTheCampaignProofVolumes() throws {
 }
 
 @Test
+func checkoutCleanupContinuesAfterAnEjectFailure() throws {
+    let cleanup = try checkoutScript(step: "checkout-cleanup")
+    let mocks = """
+    first="$IMAGE_DIRECTORY/swiftest-proof-volume-11"
+    second="$IMAGE_DIRECTORY/swiftest-proof-volume-22"
+    mkdir -p "$IMAGE_DIRECTORY/checkout.sparsebundle" "$first/proofs.sparsebundle" "$first/volume"
+    mkdir -p "$second/proofs.sparsebundle" "$second/volume"
+    mount() {
+        printf '/dev/disk42s1 on %s (apfs, local, noatime)\\n' "$BUSY"
+    }
+    diskutil() {
+        case "$1" in
+            info) test "$3" = "$BUSY" && printf properties ;;
+            eject) test "$2" = "$BUSY" && touch attempted; return 42 ;;
+            *) return 100 ;;
+        esac
+    }
+    plutil() {
+        case "$2" in
+            MountPoint) printf '%s' "$BUSY" ;;
+            DeviceIdentifier) printf disk42s1 ;;
+            VolumeName)
+                if test "$BUSY" = "$GITHUB_WORKSPACE"; then basename "$IMAGE_DIRECTORY"; else basename "$first"; fi ;;
+            *) return 100 ;;
+        esac
+    }
+    """
+    for checkout in [true, false] {
+        let fixture = try qualityFixture()
+        let directory = fixture.path + "/swiftest-source.ABCD1234"
+        let busy = checkout ? fixture.path + "/Sources" : directory + "/swiftest-proof-volume-11/volume"
+        let status = try checkoutStatus(
+            mocks + "\n" + cleanup, root: fixture.path,
+            environment: ["IMAGE_DIRECTORY=" + directory, "BUSY=" + busy]
+        )
+        #expect(status != 0)
+        #expect(try checkoutStatus("test -f attempted", root: fixture.path) == 0)
+        let child = checkout ? "checkout.sparsebundle" : "swiftest-proof-volume-11/proofs.sparsebundle"
+        #expect(try checkoutStatus("test -d " + directory + "/" + child, root: fixture.path) == 0)
+        let recovered = "test ! -e " + directory + "/swiftest-proof-volume-22"
+        #expect(try checkoutStatus(recovered, root: fixture.path) == 0)
+    }
+}
+
+@Test
 func checkoutRejectsAReportedAttachmentWithoutAMount() throws {
     let fixture = try qualityFixture()
     let setup = try checkoutScript(step: "checkout-volume")
