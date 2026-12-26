@@ -107,9 +107,38 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
       - name: Detach checkout volume
-        if: always() && steps.checkout-volume.outcome == 'success'
+        id: checkout-cleanup
+        if: always() && steps.checkout-volume.outputs.directory != ''
         working-directory: ${{ runner.temp }}
-        run: diskutil eject "${GITHUB_WORKSPACE}"
+        env:
+          IMAGE_DIRECTORY: ${{ steps.checkout-volume.outputs.directory }}
+        run: |
+          set -euo pipefail
+          volume=$(basename "$IMAGE_DIRECTORY")
+          [[ "$volume" =~ ^swiftest-source\.[[:alnum:]]{8}$ ]]
+          test "$IMAGE_DIRECTORY" = "$RUNNER_TEMP/$volume"
+          test -d "$IMAGE_DIRECTORY"
+          test ! -L "$IMAGE_DIRECTORY"
+          mounts=$(mount -t apfs)
+          while IFS= read -r entry; do
+            case "$entry" in
+              /dev/*" on $GITHUB_WORKSPACE (apfs, "*)
+                info=$(diskutil info -plist "$GITHUB_WORKSPACE")
+                property() {
+                  plutil -extract "$1" raw -o - - <<< "$info"
+                }
+                test "$(property MountPoint)" = "$GITHUB_WORKSPACE"
+                test "$(property VolumeName)" = "$volume"
+                device=$(property DeviceIdentifier)
+                [[ "$entry" = "/dev/$device on $GITHUB_WORKSPACE (apfs, "* ]]
+                diskutil eject "$GITHUB_WORKSPACE"
+                ;;
+            esac
+          done <<< "$mounts"
+          remaining=$(mount -t apfs)
+          [[ "$remaining" != *" on $GITHUB_WORKSPACE (apfs, "* ]]
+          rm -rf "$IMAGE_DIRECTORY/checkout.sparsebundle"
+          rmdir "$IMAGE_DIRECTORY"
   assurance:
     name: Verify source and proofs
     needs: campaign
