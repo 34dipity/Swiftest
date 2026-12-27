@@ -56,9 +56,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Select pinned Xcode
+        id: select-xcode
         run: |
           set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
           test -L /Applications/Xcode.app
+          test -d /Applications/Xcode_27.app/Contents/Developer
           sudo ln -sfn /Applications/Xcode_27.app /Applications/Xcode.app
           sudo xcode-select --switch /Applications/Xcode_27.app
           xcodebuild -version
@@ -99,15 +102,21 @@ jobs:
         if: matrix.phase == 'dogfood'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          repository: P4suta/njutest
+          repository: 34dipity/njutest
           path: .build/dogfood/njutest
           persist-credentials: false
-      - name: Verify external test target
+      - name: Verify Swiftest and the optional external package
+        id: external-package
         if: matrix.phase == 'dogfood'
         env:
           SWIFTEST_PROOF_PARENT: ${{ steps.checkout-volume.outputs.directory }}
           TMPDIR: ${{ runner.temp }}
-        run: Scripts/dogfood "$GITHUB_WORKSPACE/.build/dogfood/njutest/fast-anser"
+        run: |
+          target="${GITHUB_WORKSPACE}/.build/dogfood/njutest/fast-anser"
+          if ! test -d "${target}"; then
+            echo "::warning::The njutest checkout has no fast-anser directory for the external check."
+          fi
+          Scripts/dogfood "${target}"
       - name: Detach checkout volume
         id: checkout-cleanup
         if: always() && steps.checkout-volume.outputs.directory != ''

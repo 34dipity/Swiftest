@@ -113,11 +113,11 @@ func qualityPreservesPhaseFailureAndChecksSourceIntegrity() throws {
     #expect(changed != 0)
 }
 
-private func checkoutScript(step: String) throws -> String {
+private func checkoutScript(step: String, file: String = "quality") throws -> String {
     let project = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
-    let data = try FileSystemBoundary.read(path: project + "/.github/workflows/quality.yml")
-    let workflow = String(decoding: data, as: UTF8.self)
+    let data = try FileSystemBoundary.read(path: project + "/.github/workflows/" + file + ".yml")
+    let workflow = try #require(String(bytes: data, encoding: .utf8))
     let sections = workflow.components(separatedBy: "        id: " + step + "\n")
     let section = try #require(sections.count == 2 ? sections.last : nil)
     let block = try #require(section.components(separatedBy: "\n      - name:").first)
@@ -127,6 +127,51 @@ private func checkoutScript(step: String) throws -> String {
         .prefix { $0.isEmpty || $0.hasPrefix("          ") }
         .map { String($0.dropFirst(10)) }
         .joined(separator: "\n")
+}
+
+@Test
+func workflowsRestrictPinnedXcodeSelectionToHostedRunners() throws {
+    let quality = try checkoutScript(step: "select-xcode")
+    let release = try checkoutScript(step: "select-xcode", file: "release")
+    #expect(quality == release)
+    let parts = quality.components(separatedBy: "test -L /Applications/Xcode.app")
+    let preflight = try #require(parts.count == 2 ? parts.first : nil)
+    try #require(!preflight.contains("sudo"))
+    let fixture = try qualityFixture()
+    for kind in ["self-hosted", "", "github-hosted"] {
+        let status = try checkoutStatus(preflight, root: fixture.path, environment: ["RUNNER_ENVIRONMENT=" + kind])
+        #expect((status == 0) == (kind == "github-hosted"))
+    }
+    #expect(quality.contains("ln -sfn /Applications/Xcode_27.app /Applications/Xcode.app"))
+    #expect(quality.contains("xcode-select --switch /Applications/Xcode_27.app"))
+}
+
+@Test
+func workflowsReportMissingExternalChecksAndPreserveFailure() throws {
+    for file in ["quality", "release"] {
+        let script = try checkoutScript(step: "external-package", file: file)
+        for present in [false, true] {
+            let fixture = try qualityFixture()
+            let target = "Sources/.build/dogfood/njutest/fast-anser"
+            if present {
+                try FileSystemBoundary.write(
+                    Data(), relativePath: ArtifactPath.parse(target + "/Package.swift"),
+                    capability: fixture.issueWriteCapability()
+                )
+            }
+            let trace = fixture.path + "/trace"
+            let status = try checkoutStatus(
+                "(\nset -e\n" + script + "\n) >\"$RUNNER_TEMP/output\"", root: fixture.path,
+                environment: ["QUALITY_TRACE=" + trace, "FAIL_PHASE=dogfood"]
+            )
+            #expect(status == 19)
+            let calls = try FileSystemBoundary.read(path: trace)
+            #expect(calls == Data("dogfood \(fixture.path)/\(target)\n".utf8))
+            let output = try FileSystemBoundary.read(path: fixture.path + "/output")
+            let log = try #require(String(bytes: output, encoding: .utf8))
+            #expect(log.contains("::warning::") == !present)
+        }
+    }
 }
 
 @Test
